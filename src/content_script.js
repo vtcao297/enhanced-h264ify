@@ -26,39 +26,18 @@
 // This content script runs in an isolated environment and cannot modify any
 // javascript variables on the youtube page. Thus, we have to inject another
 // script into the DOM.
+//
+// The user's settings are passed to the injected (page-context) scripts as
+// query parameters on their own extension URL. The page cannot tamper with
+// them: this content script sets the src attribute when it injects the
+// scripts, before any page script runs, and the injected scripts read the
+// settings from their own load URL. This replaces the old localStorage
+// cache, which any script on the page could read and modify, and which the
+// injected scripts could read before chrome.storage.local.get() had
+// populated it.
 
-// Set defaults for options stored in localStorage
-if (localStorage['enhanced-h264ify-block_60fps'] === undefined) {
-  localStorage['enhanced-h264ify-block_60fps'] = false;
-}
-if (localStorage['enhanced-h264ify-block_h264'] === undefined) {
-  localStorage['enhanced-h264ify-block_h264'] = false;
-}
-if (localStorage['enhanced-h264ify-block_vp8'] === undefined) {
-  localStorage['enhanced-h264ify-block_vp8'] = true;
-}
-if (localStorage['enhanced-h264ify-block_vp9'] === undefined) {
-  localStorage['enhanced-h264ify-block_vp9'] = true;
-}
-if (localStorage['enhanced-h264ify-block_av1'] === undefined) {
-  localStorage['enhanced-h264ify-block_av1'] = true;
-}
-if (localStorage['enhanced-h264ify-block_opus'] === undefined) {
-  localStorage['enhanced-h264ify-block_opus'] = true;
-}
-if (localStorage['enhanced-h264ify-block_mp4a'] === undefined) {
-  localStorage['enhanced-h264ify-block_mp4a'] = true;
-}
-if (localStorage['enhanced-h264ify-disable_LN'] === undefined) {
-  localStorage['enhanced-h264ify-disable_LN'] = false;
-}
-
-// Cache chrome.storage.local options in localStorage.
-// This is needed because chrome.storage.local.get() is async and we want to
-// load the injection script immediately.
-// See https://bugs.chromium.org/p/chromium/issues/detail?id=54257
-chrome.storage.local.get({
-  // Set defaults
+// Default option values, used when chrome.storage.local has no saved value.
+const DEFAULT_OPTIONS = {
   block_60fps: false,
   block_h264: false,
   block_vp8: true,
@@ -67,32 +46,84 @@ chrome.storage.local.get({
   block_opus: false,
   block_mp4a: false,
   disable_LN: false
- }, function(options) {
-   localStorage['enhanced-h264ify-block_60fps'] = options.block_60fps;
-   localStorage['enhanced-h264ify-block_h264'] = options.block_h264;
-   localStorage['enhanced-h264ify-block_vp8'] = options.block_vp8;
-   localStorage['enhanced-h264ify-block_vp9'] = options.block_vp9;
-   localStorage['enhanced-h264ify-block_av1'] = options.block_av1;
-   localStorage['enhanced-h264ify-block_opus'] = options.block_opus;
-   localStorage['enhanced-h264ify-block_mp4a'] = options.block_mp4a;
-   localStorage['enhanced-h264ify-disable_LN'] = options.disable_LN;
- }
-);
-
-const injectScript = document.createElement('script');
-// Use textContent instead of src to run inject() synchronously
-injectScript.src = chrome.runtime.getURL("/src/inject/inject_codec_check.js");
-injectScript.onload = function() {
-  // Remove <script> node after injectScript runs.
-  this.parentNode.removeChild(this);
 };
-(document.head || document.documentElement).appendChild(injectScript);
 
+const OPTION_KEYS = Object.keys(DEFAULT_OPTIONS);
 
-document.onreadystatechange = function() {
-  if (document.readyState == 'complete') {
-    const script = document.createElement('script');
-    script.src = chrome.runtime.getURL("/src/inject/inject_ln.js");
-    document.body.appendChild(script);
+// chrome.storage.local.get() is async. Wait for it so the injected scripts
+// receive the user's saved settings, but never wait longer than this: if
+// storage does not answer in time, fall back to the defaults so that the
+// extension keeps working.
+const STORAGE_TIMEOUT_MS = 100;
+
+function injectExtensionScript(path, settings) {
+  // Encode the settings as query parameters ('1' = enabled). The injected
+  // scripts parse them back out of document.currentScript.src.
+  let url = chrome.runtime.getURL(path);
+  url += '?eh264ify=1';
+  for (const key of OPTION_KEYS) {
+    url += '&' + key + '=' + (settings[key] === true ? '1' : '0');
   }
+
+  const script = document.createElement('script');
+  script.src = url;
+  script.onload = function() {
+    // Remove <script> node after the script runs.
+    if (this.parentNode) {
+      this.parentNode.removeChild(this);
+    }
+  };
+  (document.head || document.documentElement).appendChild(script);
+}
+
+function injectPageScripts(settings) {
+  injectExtensionScript('/src/inject/inject_codec_check.js', settings);
+
+  // The loudness-normalization fix needs document.body, so wait until the
+  // document is fully loaded.
+  const injectLn = () =>
+    injectExtensionScript('/src/inject/inject_ln.js', settings);
+  if (document.readyState === 'complete') {
+    injectLn();
+  } else {
+    document.onreadystatechange = function() {
+      if (document.readyState === 'complete') {
+        injectLn();
+      }
+    };
+  }
+}
+
+let injected = false;
+function injectOnce(settings) {
+  if (injected) {
+    return;
+  }
+  injected = true;
+
+  // Coerce every setting to a boolean so that only known-good values reach
+  // the page context, even if chrome.storage.local holds unexpected data.
+  const coerced = {};
+  for (const key of OPTION_KEYS) {
+    coerced[key] = settings[key] === true;
+  }
+  injectPageScripts(coerced);
+}
+
+const timeoutId = setTimeout(function() {
+  injectOnce(DEFAULT_OPTIONS);
+}, STORAGE_TIMEOUT_MS);
+
+try {
+  chrome.storage.local.get(DEFAULT_OPTIONS, function(options) {
+    clearTimeout(timeoutId);
+    if (chrome.runtime.lastError) {
+      injectOnce(DEFAULT_OPTIONS);
+      return;
+    }
+    injectOnce(options);
+  });
+} catch (e) {
+  clearTimeout(timeoutId);
+  injectOnce(DEFAULT_OPTIONS);
 }

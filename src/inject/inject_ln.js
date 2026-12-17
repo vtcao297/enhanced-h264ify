@@ -23,38 +23,74 @@
  * SOFTWARE.
  */
 
-function useActualVolumeLevel() {
+// Everything is wrapped in an IIFE so that nothing leaks into the page's
+// global scope and identifiers cannot collide with page scripts or with the
+// other injected script.
+(function() {
+  'use strict';
 
-  if (localStorage['enhanced-h264ify-disable_LN'] !== 'true') {
+  // The extension's content script passes the settings as query parameters
+  // on this script's own URL (see content_script.js); the page cannot forge
+  // or modify them. If they are missing, do nothing.
+  var currentScript = document.currentScript;
+  if (!currentScript || !currentScript.src) {
+    return;
+  }
+  var params;
+  try {
+    params = new URL(currentScript.src).searchParams;
+  } catch (e) {
+    return;
+  }
+  if (params.get('eh264ify') !== '1' || params.get('disable_LN') !== '1') {
     return;
   }
 
-  const volumePanelConfig = { attributes: true };
-  const documentConfig = { childList: true, subtree: true };
+  function useActualVolumeLevel() {
+    const volumePanelConfig = { attributes: true };
+    const documentConfig = { childList: true, subtree: true };
 
-  const onVolumeChange = (mutationList) => {
-    const attr = 'aria-valuenow';
-    for (let mutation of mutationList) {
-      if (mutation.attributeName == attr) {
-        // Get current volume level from player's attribute
-        // and set the actual volume
-        const video = document.querySelector('video');
-        video.volume = mutation.target.attributes[attr].value / 100;
+    const onVolumeChange = (mutationList) => {
+      const attr = 'aria-valuenow';
+      for (let mutation of mutationList) {
+        if (mutation.attributeName == attr) {
+          // The video element may have been removed between the mutation
+          // being recorded and processed.
+          const video = document.querySelector('video');
+          if (!video) {
+            continue;
+          }
+          // The attribute may have been removed in the same mutation batch.
+          const attrNode = mutation.target.attributes &&
+            mutation.target.attributes.getNamedItem(attr);
+          if (!attrNode) {
+            continue;
+          }
+          // Get current volume level from player's attribute and set the
+          // actual volume.
+          const volume = Number(attrNode.value) / 100;
+          if (Number.isFinite(volume)) {
+            video.volume = volume;
+          }
+        }
       }
     }
-  }
 
-  const onVolumePanelAppear = (mutationList, thisObserver) => {
-    const volumePanel = document.querySelector('.ytp-volume-panel');
-    if (volumePanel) {
-        const observer = new MutationObserver(onVolumeChange);
-        observer.observe(volumePanel, volumePanelConfig);
-        thisObserver.disconnect();
+    const onVolumePanelAppear = (mutationList, thisObserver) => {
+      const volumePanel = document.querySelector('.ytp-volume-panel');
+      if (volumePanel) {
+          const observer = new MutationObserver(onVolumeChange);
+          observer.observe(volumePanel, volumePanelConfig);
+          thisObserver.disconnect();
+      }
     }
+
+    if (!document.body) {
+      return;
+    }
+    const documentObserver = new MutationObserver(onVolumePanelAppear);
+    documentObserver.observe(document.body, documentConfig);
   }
 
-  const documentObserver = new MutationObserver(onVolumePanelAppear);
-  documentObserver.observe(document.body, documentConfig);
-}
-
-useActualVolumeLevel();
+  useActualVolumeLevel();
+})();
