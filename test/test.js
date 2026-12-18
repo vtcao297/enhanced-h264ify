@@ -41,6 +41,14 @@ function runCodecCheck(query) {
   function FakeMediaSource() {}
   FakeMediaSource.isTypeSupported = function () { return 'maybe'; };
 
+  const mediaCapCalls = [];
+  const fakeMediaCapabilities = {
+    decodingInfo: function (config) {
+      mediaCapCalls.push(config);
+      return Promise.resolve({ supported: true, smooth: true, powerEfficient: true });
+    },
+  };
+
   const sandbox = {
     URL,
     document: {
@@ -51,10 +59,11 @@ function runCodecCheck(query) {
       createElement: () => videoElem,
     },
     window: { MediaSource: FakeMediaSource },
+    navigator: { mediaCapabilities: fakeMediaCapabilities },
   };
   vm.createContext(sandbox);
   vm.runInContext(read('src/inject/inject_codec_check.js'), sandbox);
-  return { videoElem, FakeMediaSource };
+  return { videoElem, FakeMediaSource, fakeMediaCapabilities, mediaCapCalls };
 }
 
 {
@@ -402,5 +411,70 @@ console.log('content_script.js (block_hdr)');
     assert.ok(appended[0].src.includes('block_hdr=1'), appended[0].src));
 }
 
-console.log(`\n${passed} passed, ${failed} failed`);
-process.exit(failed ? 1 : 0);
+// ---------------------------------------------------------------------------
+// Media Capabilities: navigator.mediaCapabilities.decodingInfo() carries
+// the codec in video.contentType / audio.contentType and must be gated by
+// the same settings, or sites can sidestep the canPlayType and
+// isTypeSupported overrides.
+// ---------------------------------------------------------------------------
+console.log('inject_codec_check.js (mediaCapabilities.decodingInfo)');
+
+const MC_PARAMS = 'eh264ify=1&block_60fps=0&block_h264=0&block_vp8=0&block_vp9=1&block_av1=0&block_opus=0&block_mp4a=1&disable_LN=0&block_hdr=1';
+const MC_BLOCKED_VIDEO = {
+  type: 'media-source',
+  video: {
+    contentType: 'video/webm; codecs="vp09.02.11.10.01.09.16.09.00"',
+    width: 1920, height: 1080, bitrate: 3000000, framerate: 30,
+  },
+};
+const MC_BLOCKED_AUDIO = {
+  type: 'media-source',
+  audio: {
+    contentType: 'audio/mp4; codecs="mp4a.40.2"',
+    channels: 2, bitrate: 128000, samplerate: 44100,
+  },
+};
+const MC_ALLOWED_VIDEO = {
+  type: 'media-source',
+  video: {
+    contentType: 'video/mp4; codecs="avc1.640028"',
+    width: 1920, height: 1080, bitrate: 3000000, framerate: 30,
+  },
+};
+
+(async () => {
+  {
+    const { fakeMediaCapabilities, mediaCapCalls } = runCodecCheck(MC_PARAMS);
+    let r = await fakeMediaCapabilities.decodingInfo(MC_BLOCKED_VIDEO);
+    ok('decodingInfo: blocked VP9/HDR config reports unsupported', () => {
+      assert.strictEqual(r.supported, false);
+      assert.strictEqual(r.smooth, false);
+      assert.strictEqual(r.powerEfficient, false);
+    });
+    ok('decodingInfo: blocked config never reaches the original', () =>
+      assert.strictEqual(mediaCapCalls.length, 0));
+
+    r = await fakeMediaCapabilities.decodingInfo(MC_BLOCKED_AUDIO);
+    ok('decodingInfo: blocked audio config reports unsupported', () =>
+      assert.strictEqual(r.supported, false));
+
+    r = await fakeMediaCapabilities.decodingInfo(MC_ALLOWED_VIDEO);
+    ok('decodingInfo: allowed config delegates to the original', () => {
+      assert.strictEqual(r.supported, true);
+      assert.strictEqual(mediaCapCalls.length, 1);
+    });
+  }
+
+  {
+    // Loaded without the marker (e.g. directly by a page): inert.
+    const { fakeMediaCapabilities, mediaCapCalls } = runCodecCheck('');
+    const r = await fakeMediaCapabilities.decodingInfo(MC_BLOCKED_VIDEO);
+    ok('decodingInfo: untouched without the eh264ify marker', () => {
+      assert.strictEqual(r.supported, true);
+      assert.strictEqual(mediaCapCalls.length, 1);
+    });
+  }
+
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+})();

@@ -1,9 +1,9 @@
 {
   "name": "enhanced-h264ify",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "manifest_version": 3,
   "description": "__MSG_extensionDescription__",
-  "homepage_url": "https://github.com/alextrv/enhanced-h264ify",
+  "homepage_url": "https://github.com/vtcao297/enhanced-h264ify",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",

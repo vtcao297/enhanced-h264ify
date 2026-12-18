@@ -69,9 +69,21 @@
     // Override media source extension isTypeSupported() function
     var mse = window.MediaSource;
     // Check for MSE support before use
-    if (mse === undefined) return;
-    var origIsTypeSupported = mse.isTypeSupported.bind(mse);
-    mse.isTypeSupported = makeModifiedTypeChecker(origIsTypeSupported);
+    if (mse !== undefined) {
+      var origIsTypeSupported = mse.isTypeSupported.bind(mse);
+      mse.isTypeSupported = makeModifiedTypeChecker(origIsTypeSupported);
+    }
+
+    // Override the Media Capabilities API. Sites can also query decoder
+    // support for a codec via navigator.mediaCapabilities.decodingInfo(),
+    // which bypasses the two functions above; the requested codec travels
+    // in video.contentType / audio.contentType.
+    var mc = navigator.mediaCapabilities;
+    if (mc !== undefined && mc !== null &&
+        typeof mc.decodingInfo === 'function') {
+      var origDecodingInfo = mc.decodingInfo.bind(mc);
+      mc.decodingInfo = makeModifiedDecodingInfo(origDecodingInfo);
+    }
   }
 
   // Extract the codec identifiers from the `codecs` parameter of a MIME
@@ -126,30 +138,59 @@
     return false;
   }
 
+  // Collect the codec prefixes the user asked to block. The settings are
+  // fixed for the lifetime of this script, so compute the list once.
+  var disallowedPrefixes = [];
+  if (settings.block_h264 === true) {
+    disallowedPrefixes.push('avc');
+  }
+  if (settings.block_vp8 === true) {
+    disallowedPrefixes.push('vp8');
+  }
+  if (settings.block_vp9 === true) {
+    disallowedPrefixes.push('vp9', 'vp09');
+  }
+  if (settings.block_av1 === true) {
+    disallowedPrefixes.push('av01', 'av99');
+  }
+  if (settings.block_opus === true) {
+    disallowedPrefixes.push('opus');
+  }
+  if (settings.block_mp4a === true) {
+    disallowedPrefixes.push('mp4a');
+  }
+
+  // True if the user's settings require reporting this MIME type as
+  // unsupported. Only codecs declared in the type's `codecs` parameter
+  // are matched, so that unrelated substrings elsewhere in the string
+  // cannot trigger a false block.
+  function typeIsBlocked(type) {
+    if (typeof type !== 'string') {
+      return false;
+    }
+    var tokens = getCodecTokens(type);
+    for (var t = 0; t < tokens.length; t++) {
+      var token = tokens[t];
+      for (var i = 0; i < disallowedPrefixes.length; i++) {
+        if (token.indexOf(disallowedPrefixes[i]) === 0) {
+          return true;
+        }
+      }
+      if (settings.block_hdr === true && tokenIsHdr(token)) {
+        return true;
+      }
+    }
+    if (settings.block_60fps === true) {
+      var match = /framerate=(\d+)/.exec(type);
+      if (match && parseInt(match[1], 10) > 30) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   // return a custom MIME type checker that can defer to the original function
   function makeModifiedTypeChecker(origChecker) {
-    // Collect the codec prefixes the user asked to block. The settings are
-    // fixed for the lifetime of this script, so compute the list once.
-    var disallowedPrefixes = [];
-    if (settings.block_h264 === true) {
-      disallowedPrefixes.push('avc');
-    }
-    if (settings.block_vp8 === true) {
-      disallowedPrefixes.push('vp8');
-    }
-    if (settings.block_vp9 === true) {
-      disallowedPrefixes.push('vp9', 'vp09');
-    }
-    if (settings.block_av1 === true) {
-      disallowedPrefixes.push('av01', 'av99');
-    }
-    if (settings.block_opus === true) {
-      disallowedPrefixes.push('opus');
-    }
-    if (settings.block_mp4a === true) {
-      disallowedPrefixes.push('mp4a');
-    }
-
     return function (type) {
       if (type === undefined || type === null) {
         return '';
@@ -157,32 +198,32 @@
       if (typeof type !== 'string') {
         type = String(type);
       }
-
-      // Only match codecs declared in the type's `codecs` parameter, so
-      // that unrelated substrings elsewhere in the string cannot trigger a
-      // false block.
-      var tokens = getCodecTokens(type);
-      for (var t = 0; t < tokens.length; t++) {
-        var token = tokens[t];
-        for (var i = 0; i < disallowedPrefixes.length; i++) {
-          if (token.indexOf(disallowedPrefixes[i]) === 0) {
-            return '';
-          }
-        }
-        if (settings.block_hdr === true && tokenIsHdr(token)) {
-          return '';
-        }
+      if (typeIsBlocked(type)) {
+        return '';
       }
-
-      if (settings.block_60fps === true) {
-        var match = /framerate=(\d+)/.exec(type);
-        if (match && parseInt(match[1], 10) > 30) {
-          return '';
-        }
-      }
-
       // Otherwise, ask the browser
       return origChecker(type);
+    };
+  }
+
+  // return a modified decodingInfo() that reports configurations whose
+  // video.contentType / audio.contentType are blocked as unsupported, so
+  // the Media Capabilities API cannot be used to sidestep the overrides
+  // above. Everything else defers to the original function, which keeps
+  // the browser's native validation and results intact.
+  function makeModifiedDecodingInfo(origDecodingInfo) {
+    return function (configuration) {
+      var video = configuration && configuration.video;
+      var audio = configuration && configuration.audio;
+      if ((video && typeIsBlocked(video.contentType)) ||
+          (audio && typeIsBlocked(audio.contentType))) {
+        return Promise.resolve({
+          supported: false,
+          smooth: false,
+          powerEfficient: false,
+        });
+      }
+      return origDecodingInfo(configuration);
     };
   }
 

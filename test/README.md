@@ -39,7 +39,13 @@ stubs, and asserts on observable behavior:
 - **Inert without the marker** — loading the inject scripts directly
   (without the `eh264ify=1` URL parameter, as a hostile page could via
   `web_accessible_resources`) must not patch `canPlayType`,
-  `MediaSource.isTypeSupported`, or observe anything.
+  `MediaSource.isTypeSupported` or
+  `navigator.mediaCapabilities.decodingInfo`, or observe anything.
+- **Media Capabilities gating** — `decodingInfo()` configurations carry
+  the codec in `video.contentType` / `audio.contentType`; blocked
+  configurations must resolve `{supported: false, smooth: false,
+  powerEfficient: false}` without reaching the original function, while
+  allowed ones delegate to it.
 - **Loudness-normalization observer** — volume applied from
   `aria-valuenow` mutations, plus its null guards (missing video
   element, removed attribute, off/missing settings).
