@@ -371,6 +371,10 @@ const SDR_AV1 = 'video/mp4; codecs="av01.0.00M.08"';
     assert.strictEqual(videoElem.canPlayType('video/webm; codecs="vp09.02.11.08.01.09.16.09.00"'), ''));
   ok('hdr=1: blocks HLG transfer (18)', () =>
     assert.strictEqual(videoElem.canPlayType('video/webm; codecs="vp09.02.11.08.01.09.18.09.00"'), ''));
+  ok('hdr=1: non-numeric depth field fails open', () =>
+    assert.strictEqual(videoElem.canPlayType('video/webm; codecs="vp09.02.11.10abc.01.09.13.09.00"'), 'probably'));
+  ok('hdr=1: malformed depth still blocks when PQ transfer is present', () =>
+    assert.strictEqual(videoElem.canPlayType('video/webm; codecs="vp09.02.11.10abc.01.09.16.09.00"'), ''));
   ok('hdr=1: MSE isTypeSupported blocks HDR AV1', () =>
     assert.strictEqual(FakeMediaSource.isTypeSupported(HDR_AV1), ''));
 }
@@ -450,6 +454,7 @@ const MC_ALLOWED_VIDEO = {
       assert.strictEqual(r.supported, false);
       assert.strictEqual(r.smooth, false);
       assert.strictEqual(r.powerEfficient, false);
+      assert.strictEqual(r.keySystemAccess, null);
     });
     ok('decodingInfo: blocked config never reaches the original', () =>
       assert.strictEqual(mediaCapCalls.length, 0));

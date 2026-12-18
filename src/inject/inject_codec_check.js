@@ -114,8 +114,9 @@
   // Dot-separated fields; index 3 is the bit depth (08/10/12) for both
   // codecs, and in the extended form the transfer function sits at index 6
   // for vp09 and index 7 for av01. VP8 is 8-bit only and can never be HDR.
-  // Tokens too short to carry this information fail open (treated as not
-  // HDR), so a guess never breaks playback.
+  // Tokens too short to carry this information, or with a non-numeric
+  // depth field, fail open (treated as not HDR), so a guess never breaks
+  // playback.
   function tokenIsHdr(token) {
     var fields = token.split('.');
     var isVp9 = fields[0] === 'vp09';
@@ -123,7 +124,7 @@
     if (!isVp9 && !isAv1) {
       return false;
     }
-    if (fields.length >= 4) {
+    if (fields.length >= 4 && /^\d+$/.test(fields[3])) {
       var bitDepth = parseInt(fields[3], 10);
       if (bitDepth >= 10) {
         return true;
@@ -221,6 +222,7 @@
           supported: false,
           smooth: false,
           powerEfficient: false,
+          keySystemAccess: null,
         });
       }
       return origDecodingInfo(configuration);
