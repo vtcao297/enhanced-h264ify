@@ -43,6 +43,7 @@ const DEFAULT_OPTIONS = {
   block_vp8: true,
   block_vp9: true,
   block_av1: true,
+  block_hdr: false,
   block_opus: false,
   block_mp4a: false,
   disable_LN: false

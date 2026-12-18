@@ -28,6 +28,10 @@
     "message": "Block AV1"
   },
 
+  "optionsBlockHDR": {
+    "message": "Block HDR (VP9/AV1 10-bit)"
+  },
+
   "optionsBlockOpus": {
     "message": "Block Opus"
   },

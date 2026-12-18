@@ -54,6 +54,7 @@
     block_vp8: params.get('block_vp8') === '1',
     block_vp9: params.get('block_vp9') === '1',
     block_av1: params.get('block_av1') === '1',
+    block_hdr: params.get('block_hdr') === '1',
     block_opus: params.get('block_opus') === '1',
     block_mp4a: params.get('block_mp4a') === '1',
     disable_LN: params.get('disable_LN') === '1'
@@ -87,6 +88,42 @@
       .split(',')
       .map(function(token) { return token.trim().toLowerCase(); })
       .filter(function(token) { return token.length > 0; });
+  }
+
+  // Detect HDR-capable VP9/AV1 streams from a codec token. HDR requires
+  // 10-bit or deeper color, and HDR streams additionally signal their
+  // transfer function (16 = PQ, used by HDR10 and Dolby Vision; 18 = HLG)
+  // in the extended codec string. The field layout was derived from codec
+  // strings actually served by YouTube (sampled December 2026):
+  //
+  //   SDR VP9: vp09.00.10.08      HDR VP9: vp09.02.11.10.01.09.16.09.00
+  //   SDR AV1: av01.0.00M.08      HDR AV1: av01.0.00M.10.0.110.09.16.09.0
+  //
+  // Dot-separated fields; index 3 is the bit depth (08/10/12) for both
+  // codecs, and in the extended form the transfer function sits at index 6
+  // for vp09 and index 7 for av01. VP8 is 8-bit only and can never be HDR.
+  // Tokens too short to carry this information fail open (treated as not
+  // HDR), so a guess never breaks playback.
+  function tokenIsHdr(token) {
+    var fields = token.split('.');
+    var isVp9 = fields[0] === 'vp09';
+    var isAv1 = fields[0] === 'av01';
+    if (!isVp9 && !isAv1) {
+      return false;
+    }
+    if (fields.length >= 4) {
+      var bitDepth = parseInt(fields[3], 10);
+      if (bitDepth >= 10) {
+        return true;
+      }
+    }
+    var transferIdx = isVp9 ? 6 : 7;
+    if (fields.length > transferIdx) {
+      if (fields[transferIdx] === '16' || fields[transferIdx] === '18') {
+        return true;
+      }
+    }
+    return false;
   }
 
   // return a custom MIME type checker that can defer to the original function
@@ -126,10 +163,14 @@
       // false block.
       var tokens = getCodecTokens(type);
       for (var t = 0; t < tokens.length; t++) {
+        var token = tokens[t];
         for (var i = 0; i < disallowedPrefixes.length; i++) {
-          if (tokens[t].indexOf(disallowedPrefixes[i]) === 0) {
+          if (token.indexOf(disallowedPrefixes[i]) === 0) {
             return '';
           }
+        }
+        if (settings.block_hdr === true && tokenIsHdr(token)) {
+          return '';
         }
       }
 

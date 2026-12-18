@@ -28,6 +28,10 @@
     "message": "Blokovat AV1"
   },
 
+  "optionsBlockHDR": {
+    "message": "Blokovat HDR (VP9/AV1 10 bit)"
+  },
+
   "optionsBlockOpus": {
     "message": "Blokovat Opus"
   },
